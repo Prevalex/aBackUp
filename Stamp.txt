@@ -5,3 +5,9 @@ gh repo create aBackUp --private
 git init 
 git add Stamp.txt 
 git add . 
+git commit -m "17.12.2026 aBackUp by C:\USR\CMD\GitNewRepoAndGH.cmd" 
+git branch -M main 
+git remote add origin https://github.com/Prevalex/aBackUp.git 
+git push -u origin main 
+git remote -v 
+git status --short 
