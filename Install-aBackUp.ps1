@@ -6,11 +6,14 @@
 .PARAMETER InstallDir
     Каталог программы. По умолчанию — %LOCALAPPDATA%\Programs\aBackUp.
 .PARAMETER AddToPath
-    Добавить каталог программы в PATH текущего пользователя и этого сеанса.
+    Добавить папку в PATH пользователя и этого сеанса. Без -InstallDir это
+    происходит автоматически. Для отключения укажите -AddToPath:$false.
 .PARAMETER Force
     Разрешить замену отличающихся файлов программы при обновлении.
 .EXAMPLE
-    .\Install-aBackUp.ps1 -AddToPath
+    .\Install-aBackUp.ps1
+.EXAMPLE
+    .\Install-aBackUp.ps1 -InstallDir 'D:\Tools\aBackUp' -AddToPath
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -22,6 +25,11 @@ param(
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
+
+# При явном выборе папки меняем PATH только по просьбе пользователя.
+if (!$PSBoundParameters.ContainsKey('AddToPath')) {
+    $AddToPath = !$PSBoundParameters.ContainsKey('InstallDir')
+}
 
 function Add-PathEntry([string]$PathList, [string]$Directory) {
     foreach ($entry in $PathList.Split(';')) {
@@ -38,8 +46,8 @@ if ($InstallDir -notmatch '^[a-z]:\\' -or ($AddToPath -and $InstallDir.Contains(
     throw "Укажите локальную папку. Для PATH в имени не должно быть точки с запятой. Получено '$InstallDir'."
 }
 
-# Проверяем весь комплект до записи. Из проекта не переносим архивный CMD,
-# задания MISLAND и личные профили. При обновлении они также остаются на месте.
+# Проверяем весь комплект до записи. Профили и другие файлы пользователя
+# в список устанавливаемых файлов не входят.
 $pending = foreach ($name in 'aBackUp.ps1', 'aBackUp.cmd', 'LICENSE') {
     $source = Join-Path $PSScriptRoot $name
     $targetName = if ($name -eq 'LICENSE') { 'aBackUp.LICENSE.txt' } else { $name }

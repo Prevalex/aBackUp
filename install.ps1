@@ -41,29 +41,16 @@ function Expand-Release($Info, [string]$Folder) {
     Expand-Archive -LiteralPath $zip -DestinationPath $Folder
 }
 
-# При повторном запуске обновляем активную установку, даже если при первой
-# установке выбрали другую папку. Явный -InstallDir всегда имеет приоритет.
-$scriptOnly = $false
-if ($Update -and $Force) { throw 'Use -Update for verified updates or -Force for explicit replacement, not both.' }
-if ($Update -and !$PSBoundParameters.ContainsKey('InstallDir')) {
-    $cmd = Get-Command aBackUp.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($cmd) {
-        $dir = [IO.Path]::GetDirectoryName($cmd.Path)
-        if ([IO.File]::Exists("$dir\PS1\aBackUp.ps1") -and
-            [IO.File]::ReadAllText($cmd.Path).Contains('set "script=%~dp0PS1\aBackUp.ps1"')) {
-            # На MISLAND у CMD и планировщика одна рабочая копия в PS1.
-            # Их собственные сценарии и порядок PATH должны сохраниться.
-            $InstallDir = "$dir\PS1"
-            $scriptOnly = $true
-        } elseif ([IO.File]::Exists("$dir\aBackUp.LICENSE.txt") -and [IO.File]::Exists("$dir\aBackUp.ps1")) {
-            $InstallDir = $dir
-        } else {
-            throw "Unrecognized aBackUp installation at '$dir'. Specify -InstallDir explicitly."
-        }
-    }
+# Учитываем, задана ли папка явно, даже если она совпала со стандартной.
+# Передаём решение установщику из ZIP, включая выпуски со старыми настройками.
+if (!$PSBoundParameters.ContainsKey('AddToPath')) {
+    $AddToPath = !$PSBoundParameters.ContainsKey('InstallDir')
 }
+if ($Update -and $Force) { throw 'Use -Update for verified updates or -Force for explicit replacement, not both.' }
 $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
-if (!$PSCmdlet.ShouldProcess($InstallDir, "Install $repo $tag")) { return }
+$action = "Install $repo $tag"
+if ($AddToPath) { $action += ' and add directory to user PATH' }
+if (!$PSCmdlet.ShouldProcess($InstallDir, $action)) { return }
 
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $work = Join-Path $temp ('ab-install-' + [guid]::NewGuid().ToString('N'))
@@ -72,7 +59,7 @@ $unpacked = Join-Path $work 'release'
 try {
     $installed = Join-Path $InstallDir 'aBackUp.ps1'
     if ($Update -and [IO.File]::Exists($installed)) {
-        # Не запускаем найденный в PATH файл для определения версии.
+        # Для определения версии достаточно прочитать файл в выбранной папке.
         $text = [IO.File]::ReadAllText($installed)
         if ($text -notmatch "(?m)^\s*'aBackUp (\d+\.\d+\.\d+)'\s*$") {
             throw "Unknown aBackUp version in '$installed'. No files changed."
@@ -81,20 +68,16 @@ try {
         if ([version]$current -gt [version]$tag.Substring(1)) {
             throw "Installed version $current is newer than $tag. No files changed."
         }
-        if ("v$current" -eq $tag -and $scriptOnly) {
-            Write-Host "aBackUp $tag - $installed (already installed)"
-            return
-        }
         if ("v$current" -ne $tag) {
             # Разрешаем автоматическую замену только неизменённых файлов
             # прошлого выпуска. Профили и посторонние файлы в проверку не входят.
             $old = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases/tags/v$current"
             if ($old.tag_name -cne "v$current") { throw "Cannot verify version $current." }
             Expand-Release $old "$work\old"
-            $files = @{ 'aBackUp.ps1' = 'aBackUp.ps1' }
-            if (!$scriptOnly) {
-                $files['aBackUp.cmd'] = 'aBackUp.cmd'
-                $files['aBackUp.LICENSE.txt'] = 'LICENSE'
+            $files = @{
+                'aBackUp.ps1' = 'aBackUp.ps1'
+                'aBackUp.cmd' = 'aBackUp.cmd'
+                'aBackUp.LICENSE.txt' = 'LICENSE'
             }
             foreach ($name in $files.Keys) {
                 $path = Join-Path $InstallDir $name
@@ -108,20 +91,6 @@ try {
     }
 
     Expand-Release $release $unpacked
-    if ($scriptOnly) {
-        # Планировщик может запустить скрипт во время обновления. Подменяем
-        # файл целиком, чтобы он никогда не прочитал недописанную копию.
-        if (!$Force -or (Get-Item -LiteralPath $installed -Force).LinkType) { throw "Cannot replace $installed" }
-        $staged = "$installed.$([guid]::NewGuid().ToString('N')).tmp"
-        try {
-            [IO.File]::Copy("$unpacked\aBackUp.ps1", $staged)
-            [IO.File]::Replace($staged, $installed, "$work\previous.ps1")
-        } finally {
-            if ([IO.File]::Exists($staged)) { Remove-Item -LiteralPath $staged }
-        }
-        Write-Host "aBackUp $tag - $installed"
-        return
-    }
     & "$unpacked\Install-aBackUp.ps1" -InstallDir $InstallDir -AddToPath:$AddToPath -Force:$Force
 } finally {
     # Не оставляем во временной папке архив и вторую копию программы.

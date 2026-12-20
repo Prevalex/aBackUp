@@ -75,45 +75,34 @@ param($InstallDir, [switch]$AddToPath, [switch]$Force)
     if ($result -cne "$root\app|True|True") { throw 'Incorrect installer parameters' }
     Write-Host 'OK: Версия, имя ZIP, контрольная сумма и параметры установщика'
 
-    # Короткая команда добавляет программу в PATH без принудительной замены.
+    # Копия в PATH не должна влиять на выбор папки для короткой команды.
+    $env:Path = "$custom;$env:Path"
     $entry = Join-Path $PSScriptRoot '..\get.ps1'
     $quick = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($entry))
     $result = $quick | Invoke-Expression
     if ($result -cne "$env:LOCALAPPDATA\Programs\aBackUp|True|False") { throw 'Incorrect quick install defaults' }
-    Write-Host 'OK: Короткая команда передаёт -AddToPath без -Force'
+    if ([IO.File]::ReadAllText("$custom\aBackUp.cmd") -ne 'old') { throw 'Wrong copy updated' }
+    $result = & $loader -AddToPath:$false
+    if ($result -cne "$env:LOCALAPPDATA\Programs\aBackUp|False|False") { throw 'Ignored explicit PATH opt-out' }
+    Write-Host 'OK: Папка по умолчанию не зависит от PATH, его изменение можно отключить'
 
-    $env:Path = "$custom;$env:Path"
     [IO.File]::WriteAllText("$custom\aBackUp.cmd", 'edited')
     $blocked = $false
-    try { $quick | Invoke-Expression } catch { $blocked = $_.Exception.Message -like 'Missing or modified file*' }
+    try { & $loader -Update -InstallDir $custom } catch { $blocked = $_.Exception.Message -like 'Missing or modified file*' }
     if (!$blocked -or [IO.File]::ReadAllText("$custom\aBackUp.ps1") -ne "'aBackUp 2.9.0'") { throw 'Local changes lost' }
     [IO.File]::WriteAllText("$custom\aBackUp.cmd", 'old')
-    $result = $quick | Invoke-Expression
-    if ($result -cne "$custom|True|True" -or [IO.File]::ReadAllText("$custom\aBackUp.cmd") -ne 'new' -or
+    $result = & $loader -Update -InstallDir $custom
+    if ($result -cne "$custom|False|True" -or [IO.File]::ReadAllText("$custom\aBackUp.cmd") -ne 'new' -or
         [IO.File]::ReadAllText("$custom\Work.MyF") -ne 'personal') { throw 'Failed to upgrade custom installation' }
-    $result = $quick | Invoke-Expression
+    $result = & $loader -Update -InstallDir $custom -AddToPath
     if ($result -cne "$custom|True|False") { throw 'Unexpected forced reinstall' }
     Write-Host 'OK: Изменения защищены, обновление в выбранной папке сохраняет .MyF'
 
-    $split = "$root\CMD"
-    [void][IO.Directory]::CreateDirectory("$split\PS1")
-    $wrapper = 'set "script=%~dp0PS1\aBackUp.ps1"'
-    [IO.File]::WriteAllText("$split\aBackUp.cmd", $wrapper)
-    [IO.File]::WriteAllText("$split\PS1\aBackUp.ps1", "'aBackUp 2.9.0'")
-    $env:Path = "$split;$env:Path"
-    $quick | Invoke-Expression
-    if ([IO.File]::ReadAllText("$split\PS1\aBackUp.ps1") -ne "'aBackUp 2.10.3'" -or
-        [IO.File]::ReadAllText("$split\aBackUp.cmd") -ne $wrapper -or [IO.File]::Exists("$split\PS1\aBackUp.cmd")) {
-        throw 'Unexpected files in the split installation'
-    }
-    Write-Host 'OK: В раздельной установке заменён только PS1'
-    [IO.File]::WriteAllText("$split\PS1\aBackUp.ps1", "'aBackUp 3.0.0'")
+    [IO.File]::WriteAllText("$custom\aBackUp.ps1", "'aBackUp 3.0.0'")
     $blocked = $false
-    try { $quick | Invoke-Expression } catch { $blocked = $_.Exception.Message -like '*is newer*' }
+    try { & $loader -InstallDir $custom -Update } catch { $blocked = $_.Exception.Message -like '*is newer*' }
     if (!$blocked) { throw 'Downgrade allowed' }
-    $result = & $loader -Update -InstallDir "$root\chosen" -AddToPath
-    if ($result -cne "$root\chosen|True|False") { throw 'Explicit -InstallDir ignored' }
-    Write-Host 'OK: Понижение версии заблокировано, явный -InstallDir важнее PATH'
+    Write-Host 'OK: Понижение версии заблокировано'
 
     $reply.prerelease = $true
     Assert-Rejected 'Expected a stable*'

@@ -55,9 +55,9 @@ try {
     $version = & $backupScript -V
     Assert-True ($LASTEXITCODE -eq 0 -and $version -cmatch '^aBackUp \d+\.\d+\.\d+$') 'Ключ -V работает без назначения и профилей'
     $install = "$env:LOCALAPPDATA\Programs\aBackUp"
-    & $installer -WhatIf -AddToPath
+    & $installer -WhatIf
     Assert-True (!(Test-Path -LiteralPath $install)) 'Предпросмотр установки не создаёт папок'
-    & $installer
+    & $installer -AddToPath:$false
     $installedVersion = & "$install\aBackUp.cmd" -version
     Assert-True ($LASTEXITCODE -eq 0 -and $installedVersion -ceq $version -and
         [IO.File]::Exists("$install\aBackUp.LICENSE.txt") -and ![IO.File]::Exists("$install\aBackUp.Task.ps1")) 'После установки CMD и PS1 показывают одну версию без заданий MISLAND'
