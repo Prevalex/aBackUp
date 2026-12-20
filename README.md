@@ -20,12 +20,9 @@ irm https://github.com/prevalex/abackup/raw/main/get.ps1 | iex
 попадают в `%LOCALAPPDATA%\Programs\aBackUp`, а папка добавляется в `PATH`
 пользователя. Проверьте результат командой `aBackUp -V`.
 
-Для обновления повторите ту же команду. Загрузчик выбирает первый `aBackUp.cmd`
-из `PATH`. Обычную установку он узнаёт по соседним `aBackUp.ps1` и
-`aBackUp.LICENSE.txt`. На MISLAND он обновляет только `C:\USR\CMD\PS1\aBackUp.ps1`,
-сохраняя CMD, задачи планировщика и `PATH`. Если расположение файлов незнакомо,
-загрузчик остановится. Посмотреть все найденные копии можно через
-`Get-Command aBackUp.cmd -All`.
+Для обновления стандартной установки повторите ту же команду. Она всегда
+использует папку по умолчанию. Наличие других копий в `PATH` на выбор
+папки установки не влияет.
 
 Загрузчик получает [последний стабильный выпуск](https://github.com/Prevalex/aBackUp/releases/latest)
 и сверяет SHA-256 архива с данными GitHub. Перед автоматической заменой он
@@ -35,25 +32,29 @@ irm https://github.com/prevalex/abackup/raw/main/get.ps1 | iex
 
 ### Установка в выбранную папку
 
-`-InstallDir` задаёт точную папку установки и имеет приоритет над `PATH`.
-Например, для установки или обновления в `D:\Tools\aBackUp` выполните
+При первой установке и каждом обновлении указывайте одну и ту же папку.
+Например, для установки в `D:\Tools\aBackUp` без изменения `PATH` выполните
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/prevalex/abackup/raw/main/install.ps1))) -InstallDir 'D:\Tools\aBackUp' -AddToPath -Update
+& ([scriptblock]::Create((irm https://github.com/prevalex/abackup/raw/main/install.ps1))) -InstallDir 'D:\Tools\aBackUp' -Update
 ```
 
-Команда устанавливает файлы в указанную папку. Прежняя копия остаётся на
-месте. Если она стоит первой в `PATH`, для обновления второй копии повторяйте
-команду с `-InstallDir`. Для раздельной установки MISLAND используйте короткую
-команду без указания папки.
+| Параметры выбора папки | Папка установки | Добавление в пользовательский `PATH` |
+| --- | --- | --- |
+| Без `-InstallDir` | `%LOCALAPPDATA%\Programs\aBackUp` | Да |
+| `-InstallDir 'D:\Tools\aBackUp'` | `D:\Tools\aBackUp` | Нет |
+| `-InstallDir 'D:\Tools\aBackUp' -AddToPath` | `D:\Tools\aBackUp` | Да |
+
+Для отключения регистрации стандартной папки передайте `-AddToPath:$false`.
+Установщик не удаляет уже существующие записи `PATH` и не переносит другие копии.
 
 ### Закреплённый загрузчик и параметры
 
-Чтобы запустить [конкретную версию загрузчика](https://github.com/Prevalex/aBackUp/blob/8e01a5b2d947b7feee98719f83bfbc77f2e1964e/install.ps1)
+Чтобы запустить [конкретную версию загрузчика](https://github.com/Prevalex/aBackUp/blob/ff2e9a31438d4a5942ef8bf9a1fb6926e54c1bd5/install.ps1)
 напрямую или задать параметры установки, используйте полную команду.
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Prevalex/aBackUp/8e01a5b2d947b7feee98719f83bfbc77f2e1964e/install.ps1 -UseBasicParsing))) -AddToPath -Update
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Prevalex/aBackUp/ff2e9a31438d4a5942ef8bf9a1fb6926e54c1bd5/install.ps1 -UseBasicParsing))) -Update
 ```
 
 Ключ `-AddToPath` делает команду доступной в текущем сеансе
@@ -83,7 +84,8 @@ if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
 ```
 
 Если значения совпадают и вы доверяете источнику, разблокируйте ZIP до распаковки.
-Запустите установку от имени обычного пользователя.
+Запустите установку от имени обычного пользователя. В архиве 0.1.0 для
+регистрации стандартной папки в `PATH` ещё требуется явный ключ `-AddToPath`.
 
 ```powershell
 Unblock-File -LiteralPath $zip
@@ -99,8 +101,8 @@ aBackUp -V
 
 [Установщик](Install-aBackUp.ps1) помещает `aBackUp.ps1`, `aBackUp.cmd` и
 `aBackUp.LICENSE.txt` в `%LOCALAPPDATA%\Programs\aBackUp`. Параметр `-InstallDir`
-задаёт другую папку. Только `-AddToPath` добавляет её в пользовательский `PATH`.
-В этом сеансе команда доступна сразу, в остальных приложениях — после повторного
+задаёт другую папку. После добавления в `PATH` команда доступна в текущем сеансе
+сразу, в остальных приложениях — после повторного
 входа в Windows. Без изменения `PATH` используйте полный путь.
 
 ```powershell
@@ -282,7 +284,7 @@ $map = @{ 'D:' = 'E:'; 'C:' = 'F:\OldC' }
 ## Проверки
 
 `.\tests\install.Tests.ps1` проверяет загрузчик без сети на тестовых архивах,
-включая обновление обычной и раздельной установки, защиту локальных правок
+включая выбор папки, параметры `PATH`, защиту локальных правок
 и отказ при неверной или отсутствующей контрольной сумме.
 
 `.\tests\aBackUp.Tests.ps1` проверяет версию, установку, обновление, бэкап и восстановление во временном
