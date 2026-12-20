@@ -1,301 +1,285 @@
 # aBackUp
 
-[aBackUp.ps1](aBackUp.ps1) создаёт зеркальные копии папок в Windows и готовит
-сценарии восстановления для переноса на другой ПК. Достаточно Windows PowerShell
-5.1 или PowerShell 7 и штатного Robocopy. Профили `.MyF` можно добавить позже.
+aBackUp mirrors Windows folders to a local or removable drive. It writes a
+summary and a standalone PowerShell restore script for each profile. You can
+restore to another PC even when the drive letters change.
 
-## Установка на новом ПК
+Requires **Windows PowerShell 5.1 or PowerShell 7** and the Robocopy utility
+included with Windows. You can start with the default Windows folders or
+choose your own in a UTF-8 `.MyF` file.
 
-### Установка и обновление одной командой из GitHub
+> **A mirror keeps one current copy.** When a file disappears from a source
+> folder, the next backup deletes it from that folder's mirror. Dated logs
+> record previous runs, but they cannot recover deleted files. Always preview
+> with `-WhatIf` and check the destination drive before you write.
 
-Откройте Windows PowerShell 5.1 или PowerShell 7 от обычного пользователя.
-Выполните команду, если доверяете репозиторию Prevalex/aBackUp.
+## Install or update
+
+Open PowerShell as a regular user. The following command downloads and
+immediately runs [get.ps1](https://github.com/Prevalex/aBackUp/blob/main/get.ps1)
+from the moving `main` branch. Run it only if you trust the repository.
 
 ```powershell
 irm https://github.com/prevalex/abackup/raw/main/get.ps1 | iex
 ```
 
-`irm` скачивает [get.ps1](get.ps1) из ветки `main`, а `iex` сразу выполняет
-его. Содержимое этой ветки может меняться. При первой установке файлы
-попадают в `%LOCALAPPDATA%\Programs\aBackUp`, а папка добавляется в `PATH`
-пользователя. Проверьте результат командой `aBackUp -V`.
-
-Для обновления стандартной установки повторите ту же команду. Она всегда
-использует папку по умолчанию. Наличие других копий в `PATH` на выбор
-папки установки не влияет.
-
-Загрузчик получает [последний стабильный выпуск](https://github.com/Prevalex/aBackUp/releases/latest)
-и сверяет SHA-256 архива с данными GitHub. Перед автоматической заменой он
-также скачивает архив установленной версии и сравнивает файлы программы.
-При локальных изменениях или более новой установленной версии замена
-блокируется. Профили `.MyF` сохраняются. Git и GitHub CLI не требуются.
-
-### Установка в выбранную папку
-
-При первой установке и каждом обновлении указывайте одну и ту же папку.
-Например, для установки в `D:\Tools\aBackUp` без изменения `PATH` выполните
+Run the same command to update the default installation. Check the version
+and preview a backup, replacing `E:` with your backup drive or an existing folder.
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/prevalex/abackup/raw/main/install.ps1))) -InstallDir 'D:\Tools\aBackUp' -Update
-```
-
-| Параметры выбора папки | Папка установки | Добавление в пользовательский `PATH` |
-| --- | --- | --- |
-| Без `-InstallDir` | `%LOCALAPPDATA%\Programs\aBackUp` | Да |
-| `-InstallDir 'D:\Tools\aBackUp'` | `D:\Tools\aBackUp` | Нет |
-| `-InstallDir 'D:\Tools\aBackUp' -AddToPath` | `D:\Tools\aBackUp` | Да |
-
-Для отключения регистрации стандартной папки передайте `-AddToPath:$false`.
-Установщик не удаляет уже существующие записи `PATH` и не переносит другие копии.
-
-### Закреплённый загрузчик и параметры
-
-Чтобы запустить [конкретную версию загрузчика](https://github.com/Prevalex/aBackUp/blob/ff2e9a31438d4a5942ef8bf9a1fb6926e54c1bd5/install.ps1)
-напрямую или задать параметры установки, используйте полную команду.
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Prevalex/aBackUp/ff2e9a31438d4a5942ef8bf9a1fb6926e54c1bd5/install.ps1 -UseBasicParsing))) -Update
-```
-
-Ключ `-AddToPath` делает команду доступной в текущем сеансе
-и добавляет каталог в `PATH` пользователя.
-Для просмотра версии выпуска и папки назначения без установки допишите
-`-WhatIf` в конец полной команды. Параметр `-Update` включает проверку
-установленной версии. Если намеренно заменяете изменённые файлы обычной
-установки, укажите точный `-InstallDir` и замените `-Update` на `-Force`.
-
-Для обоих способов установки в Windows должен быть разрешён запуск локальных
-`.ps1`. Если на личном ПК действует `Restricted`,
-проверьте `Get-ExecutionPolicy -List`. Разрешить локальные сценарии для своей
-учётной записи можно командой `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`.
-
-### Установка из скачанного ZIP
-
-Скачайте `aBackUp-<версия>-windows.zip` и файл `.sha256` со страницы
-[последнего релиза](https://github.com/Prevalex/aBackUp/releases/latest).
-В PowerShell из папки загрузки проверьте SHA-256 архива. В примере используется версия 0.1.0.
-
-```powershell
-$zip = '.\aBackUp-0.1.0-windows.zip'
-$expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
-if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
-    throw 'Контрольная сумма ZIP не совпала. Не устанавливайте этот архив.'
-}
-```
-
-Если значения совпадают и вы доверяете источнику, разблокируйте ZIP до распаковки.
-Запустите установку от имени обычного пользователя. В архиве 0.1.0 для
-регистрации стандартной папки в `PATH` ещё требуется явный ключ `-AddToPath`.
-
-```powershell
-Unblock-File -LiteralPath $zip
-Expand-Archive -LiteralPath $zip -DestinationPath .\aBackUp-0.1.0
-.\aBackUp-0.1.0\Install-aBackUp.ps1 -AddToPath
 aBackUp -V
-```
-
-### Параметры установки
-
-`-V` и `-Version` показывают установленную версию без обращения к диску бэкапа.
-Если в `PATH` уже есть другая версия, проверьте `Get-Command aBackUp -All`.
-
-[Установщик](Install-aBackUp.ps1) помещает `aBackUp.ps1`, `aBackUp.cmd` и
-`aBackUp.LICENSE.txt` в `%LOCALAPPDATA%\Programs\aBackUp`. Параметр `-InstallDir`
-задаёт другую папку. После добавления в `PATH` команда доступна в текущем сеансе
-сразу, в остальных приложениях — после повторного
-входа в Windows. Без изменения `PATH` используйте полный путь.
-
-```powershell
-& "$env:LOCALAPPDATA\Programs\aBackUp\aBackUp.cmd" -Version
-```
-
-Для предварительного просмотра добавьте `-WhatIf`. Для обновления распакуйте
-новый выпуск отдельно и запустите его установщик с `-Force` и тем же `-InstallDir`,
-если меняли папку. Совпадающие файлы пропускаются. Профили `.MyF`, задания
-планировщика и политика выполнения PowerShell остаются без изменений.
-
-Можно работать и без установки прямо из распакованного каталога через `.\aBackUp.cmd`.
-
-## Первый запуск
-
-Укажите существующий диск или папку для копии. Замените `E:` на своё назначение.
-Проверьте список источников и пути назначения до запуска без `-WhatIf`.
-
-```powershell
 aBackUp E: -WhatIf
 ```
 
-При переносе своих профилей скопируйте нужные `.MyF` в папку с `aBackUp.ps1`
-или передайте каталог через `-ConfigRoot`. Проверьте буквы дисков, имена ПК и
-пользователя. Профили `KEEPER` и `SNAPGIT` с данными конкретного ПК в поставку не входят.
+The installer places `aBackUp.ps1`, `aBackUp.cmd` and `aBackUp.LICENSE.txt`
+in the selected folder. It never searches `PATH` for a copy to update.
 
-**Бэкап работает с `Robocopy /MIR`.** Если удалить файл из исходной папки,
-следующий бэкап удалит его из зеркала. Датированные журналы сохраняют историю
-запусков. Само зеркало содержит только текущее состояние файлов.
+| Options | Installation folder | Add to user `PATH` |
+| --- | --- | --- |
+| No folder specified | `%LOCALAPPDATA%\Programs\aBackUp` | Yes |
+| `-InstallDir 'D:\Tools\aBackUp'` | `D:\Tools\aBackUp` | No |
+| `-InstallDir 'D:\Tools\aBackUp' -AddToPath` | `D:\Tools\aBackUp` | Yes |
 
-### Запуск на MISLAND и из проекта
+The new `PATH` entry works in the current PowerShell session. Sign out of
+Windows and back in for other applications. If several copies exist, use
+`Get-Command aBackUp -All` to see which one runs. You can always call a
+specific copy with `& 'D:\Tools\aBackUp\aBackUp.cmd' -Version`.
 
-На MISLAND команда `aBackup` из PATH запускает `C:\USR\CMD\aBackUp.cmd`.
-Он передаёт параметры в `C:\USR\CMD\PS1\aBackUp.ps1` и возвращает код завершения
-скрипта. Приоритет у PowerShell 7, запасной вариант — Windows PowerShell 5.1.
-Вызов без параметров или с `/?` показывает справку.
+### Choose a folder or preview an update
 
-Проверка без записи из любой папки в CMD или PowerShell
-
-```bat
-C:\USR\CMD\aBackUp.cmd A: -WhatIf
-C:\USR\CMD\aBackUp.cmd A: /F KEEPER /D
-```
-
-В корне проекта [aBackUp.cmd](aBackUp.cmd) запускает соседний [aBackUp.ps1](aBackUp.ps1).
-Чтобы проверить именно проектную версию из CMD или PowerShell, откройте папку
-проекта и выполните `.\aBackUp.cmd A: -WhatIf`. Относительные пути к `.MyF`
-отсчитываются от текущего каталога.
-
-**Архивные версии** находятся в [ARC](ARC/aBackUp.cmd) и `C:\USR\CMD\ARC`.
-Старый CMD игнорирует `-WhatIf` и может запустить реальное зеркалирование.
-
-Прямой вызов рабочей версии из PowerShell
+Use the same `-InstallDir` each time you update a custom installation.
+This example uses a [pinned loader](https://github.com/Prevalex/aBackUp/blob/ff2e9a31438d4a5942ef8bf9a1fb6926e54c1bd5/install.ps1)
+and still selects the latest stable release.
 
 ```powershell
-& 'C:\USR\CMD\PS1\aBackUp.ps1' A: -WhatIf
+$url = 'https://raw.githubusercontent.com/Prevalex/aBackUp/ff2e9a31438d4a5942ef8bf9a1fb6926e54c1bd5/install.ps1'
+$install = [scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -Uri $url))
+& $install -InstallDir 'D:\Tools\aBackUp' -Update -WhatIf
 ```
 
-В папке проекта доступны те же команды с относительным путём.
+Remove `-WhatIf` to install or update. Add `-AddToPath` to register a custom
+folder. To skip registration for the default folder, use
+`& $install -Update -AddToPath:$false`. Existing `PATH` entries stay in place.
+
+The online loader checks the release ZIP against the SHA-256 digest from
+GitHub. Before upgrading, it also downloads the installed release to check
+for local edits. An automatic update stops if the installed version is newer
+or the program files have changed. To deliberately replace those files,
+specify the exact folder and use `-Force` in place of `-Update`. Your `.MyF`
+profiles and scheduled tasks stay untouched. Git and the GitHub CLI are optional.
+
+### Install from a ZIP or run a portable copy
+
+Download the Windows ZIP and its `.sha256` file from
+[GitHub Releases](https://github.com/Prevalex/aBackUp/releases/latest).
+Open PowerShell in the download folder. For version 0.1.1, verify the archive
+before unblocking or extracting it.
 
 ```powershell
-.\aBackUp.ps1 A: -WhatIf
-.\aBackUp.ps1 A: -Profile KEEPER -WhatIf
-.\aBackUp.ps1 A: -IncludeDefault -Profile KEEPER -WhatIf
+$zip = '.\aBackUp-0.1.1-windows.zip'
+$expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+    throw 'ZIP checksum mismatch. Stop the installation.'
+}
+Unblock-File -LiteralPath $zip
+Expand-Archive -LiteralPath $zip -DestinationPath .\aBackUp-0.1.1
+Set-Location .\aBackUp-0.1.1
 ```
 
-Третья команда показывает оба задания в порядке выполнения. `-WhatIf` выводит команды,
-не проверяя содержимое дисков и не записывая файлы. Проверьте букву и метку диска.
-Для записи уберите `-WhatIf`. Вместо буквы можно передать существующий каталог.
+Run `.\aBackUp.cmd -V` directly from this folder for a portable copy.
+To install, run `.\Install-aBackUp.ps1`. The folder and `PATH` options above
+apply to both installers. For a manual upgrade, extract the new ZIP to a
+fresh folder, then run its installer with `-Force` and your original folder options.
 
-## Как выбираются папки
+Both methods require permission to run local PowerShell scripts. If Windows
+blocks a script, check `Get-ExecutionPolicy -List`. On a personal PC with
+`Restricted` in effect, you can allow local scripts for your account with
+`Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`.
+The installer leaves execution policies unchanged.
 
-Профили ищутся в `-ConfigRoot`, по умолчанию в `%.USR%` или рядом со скриптом,
-если переменная отсутствует. Формат — UTF-8, по одной записи на строку.
+## Back up folders
+
+For a first backup of just one folder, save a file named `Work.MyF` in the
+current directory. Use an existing source folder and a short name for its mirror.
 
 ```ini
-# Путь может содержать пробелы и переменные окружения
-Work=D:\Work
+Projects=D:\Projects
+```
+
+Preview the commands first. Check the drive letter, volume label and both
+paths. The second command **writes the mirror** using `Robocopy /MIR`.
+
+```powershell
+aBackUp E: -Profile .\Work.MyF -WhatIf
+aBackUp E: -Profile .\Work.MyF
+```
+
+The mirror in this example is `E:\aBackUp\Files\<computer>\<user>\Projects`.
+Use a destination outside the source tree. `-WhatIf` builds the plan without
+elevation, disk health checks, copying or writing logs. A successful preview
+does not guarantee every file will be readable during a real run.
+
+### Profiles and Windows folders
+
+Without `-Profile`, the `Default` job reads these optional files in order.
+
+1. `Any.Any.MyF`
+2. `<computer>.Any.MyF`
+3. `<computer>.<user>.MyF`
+
+Set the profile directory with `-ConfigRoot`. Otherwise aBackUp uses the
+`.USR` environment variable, then the folder containing `aBackUp.ps1`.
+Each UTF-8 line defines one item. Later definitions of the same name win.
+Use `_` to exclude a folder, including a Windows folder.
+
+```ini
+# Paths may contain spaces and environment variables.
+Projects=D:\Projects
 Stamps="%APPDATA%\Adobe\Acrobat\DC\Stamps"
 My Music=_
 ```
 
-Стандартное задание `Default` читает `Any.Any.MyF`, `<ПК>.Any.MyF`,
-`<ПК>.<пользователь>.MyF` в таком порядке. Последнее значение ключа побеждает.
-Папки из `User Shell Folders` дополняют список. Значение `_` исключает ключ.
-Отдельно копируются Bookmarks и History из профилей Default браузеров Chrome и Edge.
-Если на новом ПК этих файлов ещё нет, `Default` отметит их как ошибки копирования.
-Для бэкапа только своих папок используйте отдельный профиль с `-Profile`.
-
-`-Profile KEEPER` загружает только `KEEPER.MyF`. Допустимы имя без расширения,
-имя файла или путь. Сначала проверяется текущий каталог, затем каталог профилей.
-Для совместного запуска у профилей должны быть разные имена папок назначения.
-`Default` зарезервировано для стандартного профиля, `Browsers` — для файлов браузеров.
-
-Ключи CMD `/D`, `/F`, `/NA`, `/NC`, `/S-` и `/H-` поддерживаются.
-Подробности доступны по `.\aBackUp.ps1 -Help`. Без `-NoElevation` скрипт при необходимости
-запрашивает повышение прав. Без прав администратора он пропускает проверку томов
-и работает без режима `/B`. `-SkipDiskCheck` отключает проверку томов отдельно.
-
-## Результаты и планировщик
-
-В `A:\aBackUp\Files\MISLAND\preva` находятся папки зеркала, сводки
-`aBackUp.<профиль>.RC.log` и сценарии `aRestore.<профиль>.ps1`.
-Отчёты Robocopy по каждой папке сохраняются вместе со сводкой и сценарием в
-`A:\aBackUp\Logs\MISLAND\<запуск>` и `D:\aLOGS\aBackUp\ARC4\<запуск>`.
-Корень локальных журналов задаёт `-LogRoot`, затем `%.LOGS%`, затем `%LOCALAPPDATA%\aLOGS`.
-
-Для запуска по расписанию на MISLAND служит [aBackUp.Task.ps1](aBackUp.Task.ps1)
-из исходного кода. Его настройки относятся к конкретному ПК, в установочный ZIP
-он не входит. В папке планировщика `\MISLAND\` обе задачи выполняются под учётной записью
-`preva` с наивысшими правами. Рабочие копии `aBackUp.ps1` и `aBackUp.Task.ps1`
-лежат в `C:\USR\CMD\PS1`. Изменения из проекта туда автоматически не переносятся.
-
-| Задача | Расписание | Диск | Профили |
-| --- | --- | --- | --- |
-| aBackUper | Ежедневно в 22:00 | A: | Default, KEEPER |
-| pBackUper | Последнее воскресенье месяца в 12:00, задержка до минуты | I: | Default, KEEPER, SNAPGIT |
-
-Планировщик запускает `C:\Program Files\PowerShell\7\pwsh.exe` с аргументами
-`-NoProfile -File "C:\USR\CMD\PS1\aBackUp.Task.ps1" -TaskName <имя задачи>`.
-При отсутствии `I:` задача pBackUper проверяет метку `WD Unlocker` и подпись
-утилиты на `H:`, открывает её и ждёт появления диска до 10 секунд.
-Сводки открываются в Блокноте. Общий результат попадает в планировщик
-и в `D:\aLOGS\<имя задачи>.log`.
-
-Одноимённые CMD в `C:\USR\CMD\SCH` позволяют запустить те же задания вручную.
-Проверка без записи, открытия журналов и запуска WD Unlocker доступна из PowerShell.
+The default job fills in missing folder names from Windows **User Shell Folders**.
+It also copies `Bookmarks` and `History` from the Default profiles of Chrome
+and Edge. Missing browser files count as copy errors. Use a custom profile
+to back up only your chosen folders.
 
 ```powershell
-C:\USR\CMD\SCH\aBackUper.cmd -WhatIf
-C:\USR\CMD\SCH\pBackUper.cmd -WhatIf
+aBackUp E: -WhatIf
+aBackUp E: -Profile KEEPER -WhatIf
+aBackUp E: -IncludeDefault -Profile KEEPER -WhatIf
 ```
 
-Не запускайте вручную вторую копию задания, пока первая работает.
+The second command reads only `KEEPER.MyF`. The third runs Default first,
+then KEEPER. Supply a full path or a file name with or without `.MyF`.
+A bare name is resolved in the current directory before the profile directory.
+Use unique mirror names across profiles. `Default` is a reserved profile name
+and `Browsers` is a reserved item name.
 
-| Код | Значение |
+### Options and results
+
+Run `aBackUp -Help` for details. The CMD launcher prefers PowerShell 7 and
+falls back to Windows PowerShell 5.1. With no arguments or `/?` it shows help.
+
+| PowerShell option | Legacy switch | Effect |
+| --- | --- | --- |
+| `-WhatIf` | `/D` | Preview only |
+| `-Profile KEEPER` | `/F KEEPER` | Select a custom profile |
+| `-NoElevation` | `/NA` | Skip the elevation prompt |
+| `-SkipDiskCheck` | `/NC` | Skip volume checks and chkdsk |
+| `-ExcludeSystem` | `/S-` | Exclude system files from folder mirrors |
+| `-ExcludeHidden` | `/H-` | Exclude hidden files from folder mirrors |
+
+Without administrator rights aBackUp skips disk checks and omits Robocopy
+backup mode (`/B`). By default a real run asks for elevation when needed.
+
+| Exit code | Meaning |
 | --- | --- |
-| 0 | Все задания успешны. Для Robocopy допустимы коды от 0 до 7 |
-| 1 | Ошибка копирования или сохранения результатов хотя бы одного задания |
-| 2 | Подготовка остановлена, например из-за недоступного диска или конфликта профилей |
+| `0` | All jobs succeeded. Robocopy codes 0 through 7 count as success. |
+| `1` | At least one copy or report failed. Check the profile summaries. |
+| `2` | Setup failed, for example because the destination was unavailable or mirror names conflicted. |
 
-## Восстановление на другом компьютере
+Each profile writes `aBackUp.<profile>.RC.log` and `aRestore.<profile>.ps1`
+next to the mirrors. The default paths for a backup to `E:` are below.
 
-Допустим, диск с копией теперь имеет букву `B:`. В `-From` укажите папку с копиями
-исходного пользователя. Сценарий работает самостоятельно, без aBackUp и .MyF.
+| Contents | Location |
+| --- | --- |
+| Mirrors, latest summaries and restore scripts | `E:\aBackUp\Files\<computer>\<user>` |
+| Per-run summaries, restore scripts and Robocopy reports | `E:\aBackUp\Logs\<computer>\<run>` |
+| Local copy of each run's reports and restore script | `<log root>\aBackUp\<volume label>\<run>` |
+
+The log root comes from `-LogRoot`, then the `.LOGS` environment variable,
+then `%LOCALAPPDATA%\aLOGS`. An unlabeled drive uses its letter.
+aBackUp writes its own messages and summaries in English. Windows, PowerShell
+and Robocopy can report diagnostics in the system language.
+
+## Restore on another computer
+
+The generated restore script runs without aBackUp or the original profiles.
+Suppose the backup drive now appears as `B:`. Point `-From` at the original
+user's backup folder on that drive. Running the script alone lists the items
+and their `Success` status. The last command below previews one folder.
 
 ```powershell
-$from = 'B:\aBackUp\Files\MISLAND\preva'
+$from = 'B:\aBackUp\Files\OLDPC\alex'
 $restore = Join-Path $from 'aRestore.Default.ps1'
 & $restore
 & $restore -From $from -Name Personal -To 'E:\Documents'
 ```
 
-Первая команда вызова показывает состав копии и признак успешности `Success`.
-Вторая показывает план. `-To` указывает точное место одной папки или полный путь
-одного файла. Для записи после проверки повторите вызов с `-Apply`.
+Choose an item listed with `Success=True`. For a folder, `-To` names the exact
+destination folder. For a single file, include the destination file name.
+Review the preview and add `-Apply` when ready to write.
 
 ```powershell
 & $restore -From $from -Name Personal -To 'E:\Documents' -Apply
 ```
 
-Для группы укажите замены всех нужных дисков. В этом примере `D:\aLX`
-восстановится в `E:\aLX`, а `C:\USR` — в `F:\OldC\USR`.
+**Restore can overwrite matching files.** By default, extra files survive.
+Only `-Apply -Mirror` deletes extra files in restored folders. For a first
+restore, use an empty destination.
+
+For several items, map every original drive to a new root. If the backup
+lists `Projects` from `D:\Projects` and `Personal` from `C:\Users\alex\Documents`,
+this preview targets `E:\Projects` and `F:\OldC\Users\alex\Documents`.
 
 ```powershell
 $map = @{ 'D:' = 'E:'; 'C:' = 'F:\OldC' }
-& $restore -From $from -Name aLX,USR -DriveMap $map
+& $restore -From $from -Name Projects,Personal -DriveMap $map
 ```
 
-Для всего профиля вместо `-Name` со списком используйте `-All`. Если среди выбранных
-элементов есть неудачные копии, запись блокируется. Выберите нужные успешные
-элементы через `-Name`. На исходном ПК под тем же пользователем можно явно
-передать `-OriginalPaths` вместо `-To` или `-DriveMap`.
+Use `-All` instead of `-Name` for the whole profile. If any selected item failed
+during backup, the restore stops before writing. Select successful items
+individually. On the original PC under the original account, you can choose
+`-OriginalPaths` instead of `-To` or `-DriveMap`. Always supply `-From`.
 
-**При `-Apply` файлы с совпадающими именами могут перезаписываться.** Остальные
-файлы сохраняются. Только `-Apply -Mirror` включает удаление лишних файлов в
-целевых папках. Для первого восстановления безопаснее выбрать пустой каталог.
+### Why restore paths are explicit
 
-## Проверки
+Since December 17, 2026, each generated script records paths relative to the
+mirror, original paths and copy results. Drive letters can change and volume
+labels can be ambiguous. The user supplies the current roots so the script
+can preserve the original folder layout without guessing where to write.
+Revisit this design if the mirror layout changes or versioned backups are added.
 
-`.\tests\install.Tests.ps1` проверяет загрузчик без сети на тестовых архивах,
-включая выбор папки, параметры `PATH`, защиту локальных правок
-и отказ при неверной или отсутствующей контрольной сумме.
+## Source checkout and tests
 
-`.\tests\aBackUp.Tests.ps1` проверяет версию, установку, обновление, бэкап и восстановление во временном
-каталоге. В числе проверок есть намеренная блокировка файла, поэтому в выводе
-ожидается ошибка Robocopy 8. Итоговый код тестового скрипта при успехе равен 0.
+The current `aBackUp.cmd` runs the adjacent `aBackUp.ps1`. Run
+`.\aBackUp.cmd E: -WhatIf` from the checkout to test that copy.
+**Do not run the archived `ARC\aBackUp.cmd` for a preview.** It ignores
+`-WhatIf` and can start a real mirror operation.
 
-## Решение о хранении путей восстановления
+Run these scripts from the repository root in either supported PowerShell.
+They use temporary folders. The installer tests simulate GitHub releases.
+The backup tests lock a file deliberately, so a Robocopy error is expected.
+Check the test process exit code for the final result.
 
-Принято 17.12.2026. Буквы томов после переноса могут измениться. Хранить только
-абсолютные пути опасно, а поиск по метке диска неоднозначен. Поэтому каждый
-`aRestore` хранит в себе относительный путь внутри зеркала, исходный путь и
-результат копирования. Выбор новых корней остаётся за пользователем. Структура
-зеркала сохраняет совместимость с CMD. Это решение нужно пересмотреть при переходе
-к хранению нескольких версий данных или изменении структуры зеркала.
+```powershell
+.\tests\install.Tests.ps1
+.\tests\aBackUp.Tests.ps1
+```
+
+<details>
+<summary>Example scheduled deployment on MISLAND</summary>
+
+The repository includes a machine-specific `aBackUp.Task.ps1` that is excluded
+from the release ZIP. The installed launcher in `C:\USR\CMD` uses the scripts
+in `C:\USR\CMD\PS1`. A checkout does not update those files automatically.
+The `\MISLAND\` tasks run as `preva` with highest privileges using PowerShell 7.
+
+| Task | Schedule | Drive | Profiles |
+| --- | --- | --- | --- |
+| aBackUper | Daily at 22:00 | A: | Default, KEEPER |
+| pBackUper | Last Sunday of the month at 12:00, up to one minute later | I: | Default, KEEPER, SNAPGIT |
+
+Task Scheduler calls `C:\Program Files\PowerShell\7\pwsh.exe` with
+`-NoProfile -File "C:\USR\CMD\PS1\aBackUp.Task.ps1" -TaskName <task>`.
+When `I:` is missing, pBackUper checks the WD Unlocker volume label and the
+utility signature on `H:` before starting it. It waits up to ten seconds for
+the drive. Summaries open in Notepad. The combined result appears in Task
+Scheduler and `D:\aLOGS\<task>.log`.
+
+The local wrappers `C:\USR\CMD\SCH\aBackUper.cmd` and
+`C:\USR\CMD\SCH\pBackUper.cmd` accept `-WhatIf` to preview without writing
+logs, opening reports or starting WD Unlocker. Avoid overlapping runs.
+
+</details>

@@ -2,32 +2,39 @@
 
 <#
 .SYNOPSIS
-    Зеркальный бэкап папок из .MyF и профиля Windows. Для проверки используйте -WhatIf.
+    Mirror folders from Windows and .MyF profiles. Use -WhatIf to preview the commands.
 .DESCRIPTION
-    Destination — буква диска или существующий каталог. Внутри создаётся aBackUp.
-    Обычный запуск использует Robocopy /MIR и удаляет лишние файлы в зеркале.
-    Возвращает 0 при успехе, 1 при ошибке копирования, 2 при ошибке подготовки.
+    Each run updates the mirror and writes a summary and a standalone restore script.
+    Robocopy /MIR deletes files from the mirror when they disappear from the source.
+    Exit codes are 0 for success, 1 for copy or reporting errors, and 2 for setup errors.
+.PARAMETER Destination
+    An existing drive or folder. aBackUp creates an aBackUp subfolder inside it.
 .PARAMETER ProfileName
-    Профиль .MyF по имени или пути. Можно писать -Profile KEEPER.
-    По умолчанию используются общие настройки, профили ПК и пользователя, реестр и браузеры.
+    Specify a .MyF profile by name or path, for example -Profile KEEPER.
+    Without -Profile, use the default .MyF files, Windows folders and browser data.
 .PARAMETER IncludeDefault
-    Обработать стандартный набор перед указанным профилем. Ошибка любого задания сохраняется.
+    Run the default profile first. The exit code reflects failures in either profile.
 .PARAMETER ConfigRoot
-    Где искать .MyF. По умолчанию берётся .USR, при её отсутствии — каталог скрипта.
+    Look for .MyF files here. Defaults to the .USR environment variable or the script folder.
 .PARAMETER LogRoot
-    Куда поместить локальное дерево aBackUp. По умолчанию берётся .LOGS или %LOCALAPPDATA%\aLOGS.
+    Store local logs here. Defaults to the .LOGS environment variable or %LOCALAPPDATA%\aLOGS.
 .PARAMETER WhatIf
-    Показать команды без повышения прав, проверки дисков, создания каталогов и записи файлов.
+    Show the commands without elevating privileges, checking volumes or writing files.
 .PARAMETER NoElevation
-    Работать с имеющимися правами. Без прав администратора отключаются /B и проверка дисков.
+    Skip the elevation prompt. Without administrator rights, volume checks and /B are disabled.
 .PARAMETER SkipDiskCheck
-    Пропустить проверку состояния томов и chkdsk.
+    Skip volume health checks and chkdsk.
 .PARAMETER ExcludeSystem
-    Пропустить системные файлы при зеркалировании каталогов.
+    Exclude files with the system attribute when mirroring folders.
 .PARAMETER ExcludeHidden
-    Пропустить скрытые файлы при зеркалировании каталогов.
+    Exclude files with the hidden attribute when mirroring folders.
 .PARAMETER Version
-    Показать версию aBackUp и завершить работу. Короткая форма — -V.
+    Print the aBackUp version and exit. The short form is -V.
+.PARAMETER Help
+    Show this help and exit.
+.PARAMETER Legacy
+    Accept the CMD switches /D (preview), /F (profile), /NA (no elevation),
+    /NC (skip disk checks), /S- (exclude system files) and /H- (exclude hidden files).
 .EXAMPLE
     .\aBackUp.ps1 -V
 .EXAMPLE
@@ -56,7 +63,7 @@ param(
 
 # Проверка установки не требует диска, профилей или повышения прав.
 if ($Version) {
-    'aBackUp 0.1.0'
+    'aBackUp 0.1.1'
     exit 0
 }
 
@@ -73,7 +80,7 @@ function Resolve-LocalPath([string]$Path) {
     # работали в другом каталоге.
     if ($Path -match '^[a-z]:$') { $Path += '\' }
     $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    if ($resolved -notmatch '^[a-z]:\\') { throw "Ожидался путь с буквой диска: $Path" }
+    if ($resolved -notmatch '^[a-z]:\\') { throw "Expected a path with a drive letter. Received '$Path'." }
     return [IO.Path]::GetFullPath($resolved)
 }
 
@@ -82,7 +89,7 @@ function Resolve-LocalPath([string]$Path) {
 function Assert-LeafName([string]$Name) {
     if ([string]::IsNullOrWhiteSpace($Name) -or $Name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
         $Name -match '[. ]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)') {
-        throw "Недопустимое имя в пути бэкапа: '$Name'"
+        throw "Invalid backup item name '$Name'."
     }
 }
 
@@ -98,7 +105,7 @@ function Find-MyF([string]$Name) {
             if ([IO.File]::Exists($file)) { return $file }
         }
     }
-    throw "Профиль '$Name' не найден. Каталог профилей: $ConfigRoot"
+    throw "Profile '$Name' was not found. Check the current directory and '$ConfigRoot'."
 }
 
 # Читаем .MyF как данные. Не передаём значения интерпретатору команд.
@@ -108,7 +115,7 @@ function Import-MyF([string]$Path, [System.Collections.IDictionary]$Folders) {
         $lineNumber++
         if ($line -match '^\s*(#|$)') { continue }
         $pair = $line.Split([char[]]'=', 2)
-        if ($pair.Length -ne 2) { throw "Ожидалось имя=путь в ${Path}:$lineNumber" }
+        if ($pair.Length -ne 2) { throw "Expected name=path at ${Path}:$lineNumber." }
         $key = $pair[0].Trim()
         Assert-LeafName $key
         $value = $pair[1].Trim()
@@ -121,7 +128,7 @@ function Import-MyF([string]$Path, [System.Collections.IDictionary]$Folders) {
         }
         $value = [Environment]::ExpandEnvironmentVariables($value)
         if ($value -match '%[^%]+%' -or $value -notmatch '^[a-z]:[\\/]') {
-            throw "Не удалось определить абсолютный путь '$value' в ${Path}:$lineNumber"
+            throw "Cannot resolve '$value' to an absolute path at ${Path}:$lineNumber."
         }
         $Folders[$key] = [IO.Path]::GetFullPath($value)
     }
@@ -130,13 +137,13 @@ function Import-MyF([string]$Path, [System.Collections.IDictionary]$Folders) {
 function Add-ShellFolders([System.Collections.IDictionary]$Folders) {
     $shell = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
         'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders')
-    if (-not $shell) { throw 'Нет доступа к User Shell Folders текущего пользователя.' }
+    if (-not $shell) { throw 'Cannot read User Shell Folders for the current user.' }
     try {
         foreach ($key in 'Personal','My Music','My Pictures','My Video','Desktop','Favorites','Start Menu') {
             # Два /MIR в один каталог уничтожили бы результат первого прохода.
             if ($Folders.Contains($key)) { continue }
             $value = $shell.GetValue($key)
-            if ($value -notmatch '^[a-z]:\\') { throw "Не удалось определить системную папку '$key'." }
+            if ($value -notmatch '^[a-z]:\\') { throw "Cannot resolve the Windows folder '$key'." }
             $Folders[$key] = [IO.Path]::GetFullPath($value)
         }
     } finally { $shell.Dispose() }
@@ -162,7 +169,7 @@ function New-BackupPlan([string]$CustomFile) {
         # и данные браузеров попадут только в отдельное задание Default.
         $id = [IO.Path]::GetFileNameWithoutExtension($CustomFile)
         Assert-LeafName $id
-        if ($id -eq 'Default') { throw 'Имя Default зарезервировано для стандартного профиля.' }
+        if ($id -eq 'Default') { throw 'The name Default is reserved for the standard profile.' }
         $profiles = @($CustomFile)
         Import-MyF $CustomFile $folders
     } else {
@@ -183,7 +190,7 @@ function New-BackupPlan([string]$CustomFile) {
     $items = @(
         foreach ($entry in $folders.GetEnumerator()) {
             if ($entry.Value -eq '_') { continue }
-            if ($entry.Key -eq 'Browsers') { throw "Имя Browsers зарезервировано для файлов браузеров." }
+            if ($entry.Key -eq 'Browsers') { throw "The name Browsers is reserved for browser files." }
             New-BackupItem $entry.Key $entry.Value $entry.Key $false
         }
         if (-not $CustomFile) {
@@ -199,7 +206,7 @@ function New-BackupPlan([string]$CustomFile) {
             }
         }
     )
-    if (-not $items.Count) { throw "В профиле '$id' нет папок для копирования." }
+    if (-not $items.Count) { throw "Profile '$id' contains no folders to back up." }
     [pscustomobject]@{ Id = $id; Profiles = $profiles; Items = $items }
 }
 
@@ -209,7 +216,7 @@ function Assert-SeparatePaths([string]$First, [string]$Second) {
     $b = [IO.Path]::GetFullPath($Second).TrimEnd('\') + '\'
     if ($a.StartsWith($b, [StringComparison]::OrdinalIgnoreCase) -or
         $b.StartsWith($a, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Пересечение путей: '$First' и '$Second'."
+        throw "Paths overlap. Check '$First' and '$Second'."
     }
 }
 
@@ -219,7 +226,7 @@ function Assert-WritePath([string]$Path) {
     while ($current -and $current.Length -gt 3) {
         if ([IO.Directory]::Exists($current) -or [IO.File]::Exists($current)) {
             if ([IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint) {
-                throw "В пути назначения обнаружена ссылка: $current"
+                throw "The destination path contains a link or junction at '$current'."
             }
         }
         $current = [IO.Path]::GetDirectoryName($current)
@@ -254,12 +261,12 @@ function Invoke-Transfer([string]$From, [string]$To, [bool]$IsFile, [string[]]$O
     if ($Preview) { return 0 }
     Assert-WritePath $To
     if ($IsFile) {
-        if (-not [IO.File]::Exists($From)) { throw "Нет исходного файла: $From" }
+        if (-not [IO.File]::Exists($From)) { throw "Source file '$From' does not exist." }
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($To))
         [IO.File]::Copy($From, $To, $true)
         return 0
     }
-    if (-not [IO.Directory]::Exists($From)) { throw "Недоступен исходный каталог: $From" }
+    if (-not [IO.Directory]::Exists($From)) { throw "Source folder '$From' is unavailable." }
     & "$env:SystemRoot\System32\robocopy.exe" $From $To @Options | Out-Host
     return $LASTEXITCODE
 }
@@ -267,34 +274,34 @@ function Invoke-Transfer([string]$From, [string]$To, [bool]$IsFile, [string[]]$O
 function Invoke-Restore {
     $ErrorActionPreference = 'Stop'
     $PSNativeCommandUseErrorActionPreference = $false
-    if ($Name -and $All) { throw 'Выберите -Name или -All.' }
+    if ($Name -and $All) { throw 'Choose either -Name or -All.' }
     if (-not $Name -and -not $All) {
-        if ($Apply) { throw 'Выберите -Name или -All перед записью.' }
-        Write-Host "Исходный компьютер: $($data.Machine)\$($data.User)"
-        Write-Host "Расположение при создании копии: $($data.FilesRoot)"
+        if ($Apply) { throw 'Specify -Name or -All before using -Apply.' }
+        Write-Host "Backed up from $($data.Machine)\$($data.User)"
+        Write-Host "Original backup location was $($data.FilesRoot)"
         $data.Items | Format-Table Name, Source, Success -AutoSize | Out-Host
-        Write-Host 'Укажите -From <каталог с копиями> и -Name <имя> -To <новый путь>.'
-        Write-Host 'Для нескольких путей: -All -DriveMap @{ "D:" = "E:"; "C:" = "F:\OldC" }'
-        Write-Host 'Без -Apply выполняется только просмотр. С -Apply -Mirror удаляются лишние файлы!'
+        Write-Host 'For one item, use -From <backup folder> -Name <item> -To <destination>.'
+        Write-Host 'For multiple items, use -From <backup folder> -All -DriveMap @{ "D:" = "E:"; "C:" = "F:\OldC" }'
+        Write-Host 'Preview only until you specify -Apply. Warning! -Apply -Mirror deletes extra files at the destination.'
         return 0
     }
     foreach ($key in $Name) {
-        if ($key -notin $data.Items.Name) { throw "В этом задании нет элемента '$key'." }
+        if ($key -notin $data.Items.Name) { throw "This backup contains no item named '$key'." }
     }
     # Даже на том же компьютере диски могли поменяться местами. Принимаем
     # корень копий только от пользователя, в том числе для предпросмотра.
     if ($From -notmatch '^[a-z]:\\' -or -not [IO.Directory]::Exists($From)) {
-        throw 'Укажите -From с полным путём к каталогу копий, например B:\aBackUp\Files\MISLAND\preva.'
+        throw 'Use -From with an existing backup folder such as B:\aBackUp\Files\OLDPC\alex.'
     }
     $From = [IO.Path]::GetFullPath($From)
     $selected = @($data.Items | Where-Object { $All -or $_.Name -in $Name })
     if (([int][bool]$To + [int][bool]$DriveMap + [int][bool]$OriginalPaths) -ne 1) {
-        throw 'Укажите один вариант назначения: -To, -DriveMap или -OriginalPaths.'
+        throw 'Choose exactly one destination option (-To, -DriveMap or -OriginalPaths).'
     }
     if ($OriginalPaths -and "$env:COMPUTERNAME\$env:USERNAME" -ne "$($data.Machine)\$($data.User)") {
-        throw 'Другой компьютер или пользователь. Укажите новые пути через -To или -DriveMap.'
+        throw 'The computer or user has changed. Specify new paths with -To or -DriveMap.'
     }
-    if ($To -and $selected.Count -ne 1) { throw 'Для -To выберите один элемент. Для группы используйте -DriveMap.' }
+    if ($To -and $selected.Count -ne 1) { throw 'Select one item for -To. Use -DriveMap for multiple items.' }
 
     # Проверяем весь выбор до первой записи. Если забыли указать одну
     # из новых букв, прерываем операцию ещё до копирования первого файла.
@@ -308,21 +315,21 @@ function Invoke-Restore {
             # E:\OldD\Work\Reports. Старое дерево внутри диска сохраняется.
             $letter = $item.Source.Substring(0, 2)
             $root = [string]$DriveMap[$letter]
-            if ($root -notmatch '^[a-z]:(\\.*)?$') { throw "Нет нового пути для диска $letter" }
+            if ($root -notmatch '^[a-z]:(\\.*)?$') { throw "No valid destination was specified for drive $letter" }
             $dst = $root.TrimEnd('\') + $item.Source.Substring(2)
         }
-        if ($dst -notmatch '^[a-z]:\\') { throw "Укажите абсолютный путь назначения: '$dst'." }
+        if ($dst -notmatch '^[a-z]:\\') { throw "Provide an absolute destination path instead of '$dst'." }
         $dst = [IO.Path]::GetFullPath($dst).TrimEnd('\')
-        if ($dst.Length -le 3) { throw 'Восстановление прямо в корень диска запрещено.' }
+        if ($dst.Length -le 3) { throw 'Restoring directly to a drive root is not allowed.' }
         Assert-SeparatePaths $From $dst
         Assert-WritePath $dst
         foreach ($previous in $targets) { Assert-SeparatePaths $previous $dst }
         $targets += $dst
         # После сбоя папка может содержать смесь старых и новых файлов.
         # Использовать такую папку для зеркального восстановления опасно.
-        if (-not $item.Success) { throw "Копирование '$($item.Name)' не завершилось. Выберите успешные элементы." }
+        if (-not $item.Success) { throw "The backup of '$($item.Name)' is incomplete. Select only items with Success=True." }
         if (($item.IsFile -and -not [IO.File]::Exists($src)) -or
-            (-not $item.IsFile -and -not [IO.Directory]::Exists($src))) { throw "Нет резервной копии: $src" }
+            (-not $item.IsFile -and -not [IO.Directory]::Exists($src))) { throw "Backup item '$src' is missing." }
         $options = @()
         if (-not $item.IsFile) { $options = @(Get-CopyOptions $src $dst $Mirror $data.Exclude $false) }
         [pscustomobject]@{ From = $src; To = $dst; IsFile = $item.IsFile; Options = $options }
@@ -332,7 +339,7 @@ function Invoke-Restore {
         foreach ($task in $tasks) {
             [void](Invoke-Transfer $task.From $task.To $task.IsFile $task.Options $true)
         }
-        Write-Host 'Предпросмотр. Для записи добавьте -Apply.'
+        Write-Host 'Preview only. Add -Apply to write files.'
         return 0
     }
     $failed = $false
@@ -361,11 +368,20 @@ function Write-RestoreScript([string]$Path, $Plan) {
     } | ConvertTo-Json -Depth 5 -Compress
     $header = @'
 #requires -Version 5.1
-# Без параметров показывается список. Пример просмотра для одной папки
-# .\aRestore.Default.ps1 -From 'B:\aBackUp\Files\MISLAND\preva' -Name Personal -To 'E:\Documents'
-# Для группы замените -Name и -To на -All -DriveMap @{ 'D:'='E:'; 'C:'='F:\OldC' }
-# Для записи добавьте -Apply. При совпадении имён файлы могут быть заменены.
-# Внимание! -Apply -Mirror удаляет лишние файлы в каталогах назначения.
+<#
+.SYNOPSIS
+    List backed-up items or preview a restore. Use -Apply to write files.
+.DESCRIPTION
+    Run without arguments to list items. Select successful items with -Name or -All.
+    Supply the current backup folder with -From and choose one destination option.
+    Use -To for one item or -DriveMap for several. Use -OriginalPaths only on
+    the original computer under the original account.
+    -Apply can overwrite files. -Apply -Mirror also deletes extra destination files.
+.EXAMPLE
+    .\aRestore.Default.ps1 -From 'B:\aBackUp\Files\OLDPC\alex' -Name Personal -To 'E:\Documents'
+.EXAMPLE
+    .\aRestore.Default.ps1 -From 'B:\aBackUp\Files\OLDPC\alex' -All -DriveMap @{ 'D:'='E:'; 'C:'='F:\OldC' }
+#>
 [CmdletBinding()]
 param(
     [string[]]$Name, [switch]$All, [switch]$Apply, [switch]$Mirror,
@@ -395,10 +411,10 @@ function Test-BackupPlan($Plans) {
     foreach ($plan in $Plans) {
         foreach ($item in $plan.Items) {
             if ($names.ContainsKey($item.Name)) {
-                throw "Повтор имени '$($item.Name)' в плане. Операция отменена до копирования."
+                throw "Duplicate item name '$($item.Name)' in the backup plan. No files were copied."
             }
             $names[$item.Name] = $true
-            if ($item.Source.Length -le 3) { throw "Недопустимый источник: $($item.Source)" }
+            if ($item.Source.Length -le 3) { throw "Invalid backup source '$($item.Source)'." }
             $item.Source = $item.Source.TrimEnd('\')
             # Если зеркало или текущий журнал лежит внутри источника,
             # задание начнёт копировать собственный результат.
@@ -421,24 +437,24 @@ function Assert-DrivesReady($Plans) {
     foreach ($root in ($roots | Sort-Object -Unique)) {
         $drive = [IO.DriveInfo]::new($root)
         for ($attempt = 1; -not $drive.IsReady -and $attempt -le 5; $attempt++) {
-            Write-Host "Ожидание диска $root ($attempt/5)"
+            Write-Host "Waiting for drive $root ($attempt/5)"
             Start-Sleep -Seconds 30
         }
-        if (-not $drive.IsReady) { throw "Недоступен диск $root" }
+        if (-not $drive.IsReady) { throw "Drive $root is unavailable." }
         # Виртуальный диск нужен для чтения, но chkdsk к нему неприменим.
         if ($drive.VolumeLabel -match 'Google') { continue }
         $letter = $root.Substring(0, 2)
-        Write-Host "Проверка $letter"
+        Write-Host "Checking drive $letter"
         $volume = Get-CimInstance -ClassName Win32_Volume -Filter "DriveLetter='$letter'"
-        if (-not $volume) { throw "Не удалось проверить том $letter" }
-        if ($volume.DirtyBitSet) { throw "Том $letter помечен как требующий проверки." }
+        if (-not $volume) { throw "Cannot inspect volume $letter" }
+        if ($volume.DirtyBitSet) { throw "Windows flagged volume $letter for a disk check." }
         if ($null -eq $volume.DirtyBitSet) {
             # Некоторые тома не сообщают состояние через Win32_Volume.
             & "$env:SystemRoot\System32\fsutil.exe" dirty query $letter | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "Не удалось подтвердить исправность тома $letter." }
+            if ($LASTEXITCODE -ne 0) { throw "Cannot verify the health of volume $letter" }
         }
         & "$env:SystemRoot\System32\chkdsk.exe" $letter | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "Проверка $letter завершилась с кодом $LASTEXITCODE." }
+        if ($LASTEXITCODE -ne 0) { throw "chkdsk on $letter returned exit code $LASTEXITCODE." }
     }
 }
 
@@ -465,7 +481,7 @@ function Invoke-BackupPlan($Plan) {
             "Admin: $admin | Disk checks: $checkDrives | Exclude: $exclude"
             'Robocopy: 0..7 OK, >=8 ERROR'
         ), $utf8)
-        Write-Host "Журнал: $rcLog"
+        Write-Host "Writing the summary to $rcLog"
     }
 
     $failed = 0
@@ -495,7 +511,7 @@ function Invoke-BackupPlan($Plan) {
     if ($WhatIf) { return 0 }
 
     $elapsed = (Get-Date) - $started
-    $summary = "[$id] Всего: $($Plan.Items.Count), ошибок: $failed. Время: $elapsed"
+    $summary = "[$id] Items=$($Plan.Items.Count) | Errors=$failed | Elapsed=$elapsed"
     Write-Host $summary
     [IO.File]::AppendAllText($rcLog, "$summary`r`n", $utf8)
     Write-RestoreScript $restore $Plan
@@ -532,7 +548,7 @@ function Start-ElevatedBackup {
     )
     # Сохраняем аргументы с пробелами и завершающим слешем, включая корень A:\.
     $quoted = foreach ($arg in $arguments) {
-        if ($arg.Contains('"')) { throw "Недопустимая кавычка в аргументе: $arg" }
+        if ($arg.Contains('"')) { throw "Unexpected double quote in argument '$arg'." }
         '"' + ($arg -replace '(\\+)$', '$1$1') + '"'
     }
     $process = Start-Process -FilePath "$PSHOME\$exe" -ArgumentList ($quoted -join ' ') -Verb RunAs -Wait -PassThru
@@ -546,7 +562,7 @@ try {
         Get-Help -Name $PSCommandPath -Detailed | Out-Host
         exit 0
     }
-    if (-not $Destination) { throw 'Укажите диск или каталог. Пример: .\aBackUp.ps1 A: -WhatIf' }
+    if (-not $Destination) { throw 'Specify a drive or folder. Try .\aBackUp.ps1 E: -WhatIf' }
     for ($i = 0; $Legacy -and $i -lt $Legacy.Count; $i++) {
         switch ($Legacy[$i]) {
             '/D'  { $WhatIf = $true }
@@ -557,15 +573,15 @@ try {
             '/F'  {
                 $i++
                 if ($ProfileName -or $i -ge $Legacy.Count -or [string]::IsNullOrWhiteSpace($Legacy[$i]) -or $Legacy[$i] -match '^/') {
-                    throw 'Для /F укажите один профиль.'
+                    throw 'Specify one profile after /F.'
                 }
                 $ProfileName = $Legacy[$i]
             }
-            default { throw "Неизвестный параметр: $($Legacy[$i])" }
+            default { throw "Unknown argument '$($Legacy[$i])'." }
         }
     }
     if ($PSBoundParameters.ContainsKey('ProfileName') -and [string]::IsNullOrWhiteSpace($ProfileName)) {
-        throw 'Для -Profile укажите имя профиля.'
+        throw 'Specify a profile name or path after -Profile.'
     }
     # На компьютере без библиотеки CMD профили можно положить рядом со
     # скриптом. Локальные журналы тогда пойдут в профиль Windows.
@@ -574,7 +590,7 @@ try {
     $ConfigRoot = Resolve-LocalPath $ConfigRoot
     $LogRoot = Resolve-LocalPath $LogRoot
     $Destination = Resolve-LocalPath $Destination
-    if (-not [IO.Directory]::Exists($Destination)) { throw "Недоступно назначение: $Destination" }
+    if (-not [IO.Directory]::Exists($Destination)) { throw "Destination '$Destination' is unavailable." }
     $customFile = if ($ProfileName) { Find-MyF $ProfileName }
     $admin = [Security.Principal.WindowsPrincipal]::new(
         [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -602,9 +618,9 @@ try {
     )
     Test-BackupPlan $plans
     $checkDrives = $admin -and -not $SkipDiskCheck -and -not $WhatIf
-    if ($WhatIf) { Write-Host 'WHATIF: без проверки дисков, копирования и записи журналов.' }
+    if ($WhatIf) { Write-Host 'WHATIF: Skipping disk checks, file transfers and log writes.' }
     elseif ($checkDrives) { Assert-DrivesReady $plans }
-    else { Write-Host 'Проверка дисков отключена.' }
+    else { Write-Host 'Disk checks are disabled.' }
 
     # Планировщик видит один итог. Успех KEEPER не должен скрыть ошибку
     # предыдущего задания или сбой сохранения журналов.

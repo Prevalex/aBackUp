@@ -73,7 +73,7 @@ param($InstallDir, [switch]$AddToPath, [switch]$Force)
     $asset.digest = 'sha256:' + (Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant()
     $result = & $loader -InstallDir "$root\app" -AddToPath -Force
     if ($result -cne "$root\app|True|True") { throw 'Incorrect installer parameters' }
-    Write-Host 'OK: Версия, имя ZIP, контрольная сумма и параметры установщика'
+    Write-Host 'OK: Release selection, archive name, checksum and installer arguments'
 
     # Копия в PATH не должна влиять на выбор папки для короткой команды.
     $env:Path = "$custom;$env:Path"
@@ -84,7 +84,7 @@ param($InstallDir, [switch]$AddToPath, [switch]$Force)
     if ([IO.File]::ReadAllText("$custom\aBackUp.cmd") -ne 'old') { throw 'Wrong copy updated' }
     $result = & $loader -AddToPath:$false
     if ($result -cne "$env:LOCALAPPDATA\Programs\aBackUp|False|False") { throw 'Ignored explicit PATH opt-out' }
-    Write-Host 'OK: Папка по умолчанию не зависит от PATH, его изменение можно отключить'
+    Write-Host 'OK: Default folder selection ignores PATH and PATH registration is optional'
 
     [IO.File]::WriteAllText("$custom\aBackUp.cmd", 'edited')
     $blocked = $false
@@ -96,13 +96,13 @@ param($InstallDir, [switch]$AddToPath, [switch]$Force)
         [IO.File]::ReadAllText("$custom\Work.MyF") -ne 'personal') { throw 'Failed to upgrade custom installation' }
     $result = & $loader -Update -InstallDir $custom -AddToPath
     if ($result -cne "$custom|True|False") { throw 'Unexpected forced reinstall' }
-    Write-Host 'OK: Изменения защищены, обновление в выбранной папке сохраняет .MyF'
+    Write-Host 'OK: Updates in custom folders protect local edits and preserve .MyF files'
 
     [IO.File]::WriteAllText("$custom\aBackUp.ps1", "'aBackUp 3.0.0'")
     $blocked = $false
     try { & $loader -InstallDir $custom -Update } catch { $blocked = $_.Exception.Message -like '*is newer*' }
     if (!$blocked) { throw 'Downgrade allowed' }
-    Write-Host 'OK: Понижение версии заблокировано'
+    Write-Host 'OK: Automatic updates refuse downgrades'
 
     $reply.prerelease = $true
     Assert-Rejected 'Expected a stable*'
@@ -112,7 +112,7 @@ param($InstallDir, [switch]$AddToPath, [switch]$Force)
     $asset.digest = $null
     Assert-Rejected 'Missing release file*'
     if (Get-ChildItem -LiteralPath $root -Filter 'ab-install-*') { throw 'Temporary directory left behind' }
-    Write-Host 'OK: Временные файлы удалены после успеха и ошибки'
+    Write-Host 'OK: Temporary files are removed after success and failure'
 } finally {
     $env:TEMP = $oldTemp
     $env:TMP = $oldTmp

@@ -2,14 +2,14 @@
 
 <#
 .SYNOPSIS
-    Устанавливает aBackUp из распакованного архива или каталога проекта.
+    Install aBackUp from an extracted release or a source checkout.
 .PARAMETER InstallDir
-    Каталог программы. По умолчанию — %LOCALAPPDATA%\Programs\aBackUp.
+    Install here. The default folder is %LOCALAPPDATA%\Programs\aBackUp.
 .PARAMETER AddToPath
-    Добавить папку в PATH пользователя и этого сеанса. Без -InstallDir это
-    происходит автоматически. Для отключения укажите -AddToPath:$false.
+    Add the folder to PATH for this user and session. This is automatic
+    when you omit -InstallDir. Use -AddToPath:$false to opt out.
 .PARAMETER Force
-    Разрешить замену отличающихся файлов программы при обновлении.
+    Allow replacement of program files whose contents differ from this release.
 .EXAMPLE
     .\Install-aBackUp.ps1
 .EXAMPLE
@@ -43,7 +43,7 @@ function Add-PathEntry([string]$PathList, [string]$Directory) {
 
 $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir).TrimEnd('\')
 if ($InstallDir -notmatch '^[a-z]:\\' -or ($AddToPath -and $InstallDir.Contains(';'))) {
-    throw "Укажите локальную папку. Для PATH в имени не должно быть точки с запятой. Получено '$InstallDir'."
+    throw "Choose a local folder. A PATH entry cannot contain a semicolon. Received '$InstallDir'."
 }
 
 # Проверяем весь комплект до записи. Профили и другие файлы пользователя
@@ -52,18 +52,18 @@ $pending = foreach ($name in 'aBackUp.ps1', 'aBackUp.cmd', 'LICENSE') {
     $source = Join-Path $PSScriptRoot $name
     $targetName = if ($name -eq 'LICENSE') { 'aBackUp.LICENSE.txt' } else { $name }
     $target = Join-Path $InstallDir $targetName
-    if (![IO.File]::Exists($source)) { throw "В комплекте отсутствует файл '$source'." }
+    if (![IO.File]::Exists($source)) { throw "The installation package is missing '$source'." }
     if (Test-Path -LiteralPath $target) {
         $file = Get-Item -LiteralPath $target -Force
-        if ($file.PSIsContainer -or $file.LinkType) { throw "Ожидался обычный файл '$target'." }
+        if ($file.PSIsContainer -or $file.LinkType) { throw "Expected a regular file at '$target'." }
         if ((Get-FileHash -LiteralPath $source).Hash -eq (Get-FileHash -LiteralPath $target).Hash) { continue }
-        if (!$Force) { throw "Файл '$target' уже существует и отличается. Для обновления укажите -Force." }
+        if (!$Force) { throw "The existing file '$target' differs from this release. Use -Force to replace it." }
     }
     [pscustomobject]@{ Source = $source; Target = $target }
 }
 
-$action = 'Установить aBackUp'
-if ($AddToPath) { $action += ' и добавить папку в PATH пользователя' }
+$action = 'Install aBackUp'
+if ($AddToPath) { $action += ' and add the folder to the user PATH' }
 if (!$PSCmdlet.ShouldProcess($InstallDir, $action)) { return }
 
 [void][IO.Directory]::CreateDirectory($InstallDir)
@@ -84,6 +84,6 @@ if ($AddToPath) {
         }
     } finally { $key.Dispose() }
     $env:Path = Add-PathEntry $env:Path $InstallDir
-    Write-Host 'Для остальных приложений изменение PATH вступит в силу после повторного входа в Windows.'
+    Write-Host 'Sign out of Windows and back in to make the PATH change available to other applications.'
 }
-Write-Host "aBackUp установлен. Проверка версии: & '$InstallDir\aBackUp.cmd' -V"
+Write-Host "Installed aBackUp in '$InstallDir'. Run & '$InstallDir\aBackUp.cmd' -V to check the version."

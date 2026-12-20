@@ -2,8 +2,8 @@
 
 <#
 .SYNOPSIS
-    Запускает набор профилей для задач MISLAND. Сами правила копирования
-    и восстановления остаются в автономном aBackUp.ps1 рядом с этим файлом.
+    Run the profiles configured for the MISLAND scheduled tasks.
+    The adjacent aBackUp.ps1 handles backup and restore operations.
 .EXAMPLE
     .\aBackUp.Task.ps1 -TaskName pBackUper -WhatIf
 #>
@@ -39,11 +39,11 @@ function Unlock-PortableDrive {
     $unlock = 'H:\WD Drive Unlock.exe'
     $cd = [IO.DriveInfo]::new('H')
     if (-not $cd.IsReady -or $cd.VolumeLabel -ne 'WD Unlocker' -or -not [IO.File]::Exists($unlock)) {
-        throw 'Диск I: недоступен, WD Unlocker на H: не найден.'
+        throw 'Drive I: is unavailable and WD Unlocker was not found on H:.'
     }
     $signature = Get-AuthenticodeSignature -LiteralPath $unlock
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*CN="Western Digital Technologies, Inc."*') {
-        throw 'Не удалось подтвердить подпись WD Drive Unlock.exe.'
+        throw 'Cannot verify the digital signature of WD Drive Unlock.exe.'
     }
     Start-Process -FilePath $unlock -WindowStyle Normal
     # Как в pBackUper.cmd, пользователь вводит пароль в окне WD.
@@ -58,11 +58,11 @@ try {
     if (-not $WhatIf) {
         $user = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
         if (-not $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            throw 'Запустите задачу с наивысшими правами.'
+            throw 'Configure the task to run with the highest privileges.'
         }
         if ($portable -and -not [IO.Directory]::Exists('I:\')) { Unlock-PortableDrive }
     }
-    if (-not [IO.Directory]::Exists("$destination\")) { throw "Диск $destination недоступен." }
+    if (-not [IO.Directory]::Exists("$destination\")) { throw "Drive $destination is unavailable." }
     $volume = [IO.DriveInfo]::new("$destination\").VolumeLabel
     if (-not $volume) { $volume = $destination[0] }
     $logDir = Join-Path $logRoot "aBackUp\$volume"
