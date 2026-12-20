@@ -3,6 +3,7 @@
 # новым каталогом в TEMP. Подменяем только окружение текущего процесса.
 $ErrorActionPreference = 'Stop'
 $backupScript = Join-Path $PSScriptRoot '..\aBackUp.ps1'
+$installer = Join-Path $PSScriptRoot '..\Install-aBackUp.ps1'
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $root = Join-Path $temp ('ab-test-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
 $oldLocal = $env:LOCALAPPDATA
@@ -49,6 +50,32 @@ try {
     [void][IO.Directory]::CreateDirectory($dest)
     [Environment]::SetEnvironmentVariable('.USR', $null)
     [Environment]::SetEnvironmentVariable('.LOGS', $null)
+
+    # Имитируем новый ПК. Ни один тест не должен менять PATH реального пользователя.
+    $version = & $backupScript -V
+    Assert-True ($LASTEXITCODE -eq 0 -and $version -cmatch '^aBackUp \d+\.\d+\.\d+$') 'Ключ -V работает без назначения и профилей'
+    $install = "$env:LOCALAPPDATA\Programs\aBackUp"
+    & $installer -WhatIf -AddToPath
+    Assert-True (!(Test-Path -LiteralPath $install)) 'Предпросмотр установки не создаёт папок'
+    & $installer
+    $installedVersion = & "$install\aBackUp.cmd" -version
+    Assert-True ($LASTEXITCODE -eq 0 -and $installedVersion -ceq $version -and
+        [IO.File]::Exists("$install\aBackUp.LICENSE.txt") -and ![IO.File]::Exists("$install\aBackUp.Task.ps1")) 'После установки CMD и PS1 показывают одну версию без заданий MISLAND'
+    $customDir = "$root\мой каталог"
+    Write-Fixture "$customDir\aBackUp.cmd" 'custom'
+    Write-Fixture "$customDir\Work.MyF" 'Work=C:\Work'
+    $conflict = $false
+    try { & $installer -InstallDir $customDir } catch { $conflict = $_.Exception.Message -like '*-Force*' }
+    Assert-True ($conflict -and ![IO.File]::Exists("$customDir\aBackUp.ps1") -and
+        [IO.File]::ReadAllText("$customDir\aBackUp.cmd") -eq 'custom') 'Конфликт останавливает установку до записи'
+    & $installer -InstallDir $customDir -Force
+    $installedAt = [IO.File]::GetLastWriteTimeUtc("$customDir\aBackUp.cmd")
+    & $installer -InstallDir $customDir
+    $updatedVersion = & "$customDir\aBackUp.cmd" -V
+    Assert-True ($LASTEXITCODE -eq 0 -and $updatedVersion -ceq $version -and
+        [IO.File]::GetLastWriteTimeUtc("$customDir\aBackUp.cmd") -eq $installedAt -and
+        [IO.File]::ReadAllText("$customDir\Work.MyF") -eq 'Work=C:\Work') 'Обновление и повторная установка сохраняют личный профиль'
+
     Write-Fixture "$config\Any.Any.MyF" @"
 # Отключаем все реальные системные папки
 Personal=_

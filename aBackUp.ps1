@@ -26,6 +26,10 @@
     Пропустить системные файлы при зеркалировании каталогов.
 .PARAMETER ExcludeHidden
     Пропустить скрытые файлы при зеркалировании каталогов.
+.PARAMETER Version
+    Показать версию aBackUp и завершить работу. Короткая форма — -V.
+.EXAMPLE
+    .\aBackUp.ps1 -V
 .EXAMPLE
     .\aBackUp.ps1 A: -WhatIf
 .EXAMPLE
@@ -45,9 +49,16 @@ param(
     [Alias('NC')] [switch]$SkipDiskCheck,
     [switch]$ExcludeSystem,
     [switch]$ExcludeHidden,
+    [Alias('V')] [switch]$Version,
     [Alias('H')] [switch]$Help,
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)] [string[]]$Legacy
 )
+
+# Проверка установки не требует диска, профилей или повышения прав.
+if ($Version) {
+    'aBackUp 0.1.0'
+    exit 0
+}
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
