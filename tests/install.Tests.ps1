@@ -3,7 +3,8 @@
 # возвращает параметры, чтобы тесты не меняли файлы программы и PATH.
 $ErrorActionPreference = 'Stop'
 $file = Join-Path $PSScriptRoot '..\install.ps1'
-$loader = [scriptblock]::Create([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($file)))
+$source = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($file))
+$loader = [scriptblock]::Create($source)
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $root = Join-Path $temp ('ab-fetch-test-' + [guid]::NewGuid().ToString('N'))
 $oldTemp = $env:TEMP
@@ -13,6 +14,9 @@ $asset = @{ name = 'aBackUp-2.10.3-windows.zip'; digest = '' }
 $reply = @{ tag_name = 'v2.10.3'; draft = $false; prerelease = $false; assets = @($asset) }
 
 function Invoke-RestMethod([string]$Uri, [switch]$UseBasicParsing) {
+    if ($Uri -cmatch '^https://raw\.githubusercontent\.com/Prevalex/aBackUp/[0-9a-f]{40}/install\.ps1$') {
+        return $source
+    }
     if ($Uri -cne 'https://api.github.com/repos/Prevalex/aBackUp/releases/latest') { throw "Unexpected API: $Uri" }
     return $reply
 }
@@ -43,6 +47,12 @@ try {
     $result = & $loader -InstallDir "$root\app" -AddToPath -Force
     if ($result -cne "$root\app|True|True") { throw 'Incorrect installer parameters' }
     Write-Host 'OK: Версия, имя ZIP, контрольная сумма и параметры установщика'
+
+    # Короткая команда добавляет программу в PATH без принудительной замены.
+    $entry = Join-Path $PSScriptRoot '..\get.ps1'
+    $result = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($entry)) | Invoke-Expression
+    if ($result -cne "$env:LOCALAPPDATA\Programs\aBackUp|True|False") { throw 'Incorrect quick install defaults' }
+    Write-Host 'OK: Короткая команда передаёт -AddToPath без -Force'
 
     $reply.prerelease = $true
     Assert-Rejected 'Expected a stable*'
